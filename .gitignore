@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.python-version
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+pip-wheel-metadata/
+*.egg-info/
+*.egg
+*.sqlite3
+*.db
+*.log
+
+# TensorFlow / Keras
+keras_metadata.pb
+*.h5
+*.keras
+
+# Node / frontend
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+/build/
+dist/
+public/build/
+
+# VS Code
+.vscode/
+
+# System files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Environment files
+.env
+.env.*
+
+# Mac
+.AppleDouble
+.LSOverride
+
+# Windows image file caches
+ehthumbs.db
+Icon?
+
+# Backup files
+*.bak
+*~
+*.swp
+*.swo
