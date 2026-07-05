@@ -18,8 +18,7 @@ pip-wheel-metadata/
 
 # TensorFlow / Keras
 keras_metadata.pb
-*.h5
-*.keras
+
 
 # Node / frontend
 node_modules/
