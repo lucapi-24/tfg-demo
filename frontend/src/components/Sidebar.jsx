@@ -2,14 +2,13 @@ import { useState, useEffect } from 'react';
 
 const architectureMap = {
   'ai_v2': 'vanilla',
-  'ai_v3': 'vae',
+  'ai_v3': 'vanilla',
   'ai_v5': 'vanilla',
   'ai_hyperprior': 'hyperprior',
 };
 
 const architectureInfo = {
   vanilla: { label: 'Vanilla AE', icon: '⊕', desc: 'Standard Bottleneck' },
-  vae: { label: 'Variational AE', icon: '∇', desc: 'Probabilistic Latent Space' },
   hyperprior: { label: 'AE Hyperprior', icon: '⊡', desc: 'Entropy Coding Optimization' },
 };
 

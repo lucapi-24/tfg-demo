@@ -1,25 +1,35 @@
-const metrics = [
-  { label: 'Bitrate (BPP)', value: '0.128', unit: 'bpp', trend: '-12%', trendUp: false },
-  { label: 'PSNR', value: '38.42', unit: 'dB', trend: '+2.1%', trendUp: true },
-  { label: 'SSIM', value: '0.974', unit: '', trend: '+0.8%', trendUp: true },
-  { label: 'Latency', value: '42', unit: 'ms', trend: '-5%', trendUp: false },
-];
+function formatSize(bytes) {
+  if (bytes == null) return '--';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
-export default function KPICards() {
+export default function KPICards({ metrics }) {
+  const items = [
+    { label: 'PSNR', value: metrics?.psnr, unit: 'dB', decimals: 2 },
+    { label: 'SSIM', value: metrics?.ssim, unit: '', decimals: 4 },
+    { label: 'Bitrate (BPP)', value: metrics?.bpp, unit: 'bpp', decimals: 4 },
+    { label: 'Latency', value: metrics?.latency_ms, unit: 'ms', decimals: 1 },
+    { label: 'Compression', value: metrics?.compression_ratio, unit: ':1', decimals: 2 },
+  ];
+
   return (
-    <div className="grid grid-cols-4 gap-4">
-      {metrics.map((m) => (
+    <div className="grid grid-cols-5 gap-4">
+      {items.map((m) => (
         <div key={m.label} className="bg-navy-800 border border-navy-600 rounded-xl p-4">
           <p className="text-xs text-text-muted mb-1">{m.label}</p>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-2xl font-semibold text-text-primary">{m.value}</span>
+            <span className="text-2xl font-semibold text-text-primary">
+              {m.value != null ? m.value.toFixed(m.decimals) : '--'}
+            </span>
             {m.unit && <span className="text-xs text-text-muted">{m.unit}</span>}
           </div>
-          <div className={`flex items-center gap-1 mt-2 text-xs ${m.trendUp ? 'text-success' : 'text-danger'}`}>
-            <span>{m.trendUp ? '↑' : '↓'}</span>
-            <span>{m.trend}</span>
-            <span className="text-text-muted ml-1">vs baseline</span>
-          </div>
+          {metrics && m.label === 'Compression' && (
+            <div className="text-[10px] text-text-muted mt-1">
+              Compressed: {formatSize(metrics.compressed_size)}
+            </div>
+          )}
         </div>
       ))}
     </div>

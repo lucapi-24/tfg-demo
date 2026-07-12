@@ -45,6 +45,7 @@ Desktop.ini
 # Environment files
 .env
 .env.*
+/tf_env/
 
 # Mac
 .AppleDouble
@@ -59,3 +60,4 @@ Icon?
 *~
 *.swp
 *.swo
+cuda-keyring_1.1-1_all.deb

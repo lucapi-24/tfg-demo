@@ -1,10 +1,20 @@
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, jsonify, request
 from PIL import Image, ImageOps
 import io
 import time
+import base64
+import gzip
 import numpy as np
 import tensorflow as tf
 import models.modelv2
+
+# GPU optimization
+gpus = tf.config.list_physical_devices('GPU')
+for gpu in gpus:
+    tf.config.experimental.set_memory_growth(gpu, True)
+
+tf.config.optimizer.set_jit(True)
+tf.keras.mixed_precision.set_global_policy('mixed_float16')
 
 
 def rgb_to_ycbcr(image_np):
@@ -30,8 +40,6 @@ def ycbcr_to_rgb(image_np):
 
 app = Flask(__name__)
 
-MAX_INPUT_SIDE = 1920
-
 MODELS = {
     "base256_v1": {
         "name": "Modelo Base (256 canales) V1",
@@ -54,6 +62,28 @@ def warmup_models():
 
 
 warmup_models()
+
+# Fixed model-native dimensions (v2: factor 32 → 34*32 × 60*32)
+MODEL_H, MODEL_W = 1088, 1920
+
+
+@tf.function
+def encode_decode(model, image_tensor):
+    latent = model.encode(image_tensor)
+    reconstruction = model.decode(latent)
+    return latent, tf.clip_by_value(reconstruction, 0.0, 1.0)
+
+
+# Warmup: prime XLA cache with fixed-shape dummy call (non-fatal)
+try:
+    dummy = tf.zeros((1, MODEL_H, MODEL_W, 3))
+    for m in MODELS.values():
+        if m["model"] is not None:
+            encode_decode(m["model"], dummy)
+            break
+    print("XLA warmup complete")
+except Exception as e:
+    print(f"XLA warmup skipped: {e}")
 
 
 @app.route("/")
@@ -88,38 +118,92 @@ def compress():
         model_info["model"] = model_info["loader"](model_info["path"])
 
     start_time = time.time()
-    image_stream = io.BytesIO(image_file.read())
+
+    image_data = image_file.read()
+    original_file_size = len(image_data)
+    image_stream = io.BytesIO(image_data)
     image = ImageOps.exif_transpose(Image.open(image_stream).convert("RGB"))
     original_size = image.size
-    image = ImageOps.contain(image, (MAX_INPUT_SIDE, MAX_INPUT_SIDE))
+    image = ImageOps.contain(image, (MODEL_W, MODEL_H))
+    resized_w, resized_h = image.size
 
-    image_np = np.array(image, dtype=np.float32)
+    # Keep non-padded copy for metrics ground truth
+    rgb_gt_float = np.array(image, dtype=np.float32) / 255.0
+
+    # Pad to fixed canvas so XLA only traces one shape
+    canvas = Image.new('RGB', (MODEL_W, MODEL_H), (0, 0, 0))
+    offset_x = (MODEL_W - resized_w) // 2
+    offset_y = (MODEL_H - resized_h) // 2
+    canvas.paste(image, (offset_x, offset_y))
+
+    image_np = np.array(canvas, dtype=np.float32)
     image_np = rgb_to_ycbcr(image_np)
     image_tensor = tf.convert_to_tensor(image_np[None, ...])
 
-    latent = model_info["model"].encode(image_tensor)
-    reconstruction = model_info["model"].decode(latent)
-    reconstruction = tf.clip_by_value(reconstruction, 0.0, 1.0)
+    latent, reconstruction = encode_decode(model_info["model"], image_tensor)
 
-    reconstruction_np = np.array(reconstruction[0].numpy(), dtype=np.float32)
-    reconstruction_rgb = ycbcr_to_rgb(reconstruction_np)
-    reconstruction_np = np.array(reconstruction_rgb * 255.0, dtype=np.uint8)
-    reconstructed_image = Image.fromarray(reconstruction_np, mode="RGB")
+    # Crop reconstruction back to non-padded area
+    recon_np = reconstruction[0].numpy()
+    recon_np = recon_np[offset_y:offset_y + resized_h, offset_x:offset_x + resized_w, :]
+    reconstruction_rgb = ycbcr_to_rgb(recon_np)
+    reconstruction_np_uint8 = np.array(reconstruction_rgb * 255.0, dtype=np.uint8)
+    reconstructed_image = Image.fromarray(reconstruction_np_uint8, mode="RGB")
     reconstructed_image = reconstructed_image.resize(original_size, Image.Resampling.BICUBIC)
 
     elapsed = time.time() - start_time
-    print(f"Compresión completada en {elapsed:.2f}s para {image.size}")
+
+    # --- Metrics (both at resized_size, no extra resize needed) ---
+    rgb_gt_tensor = tf.convert_to_tensor(rgb_gt_float[None, ...])
+    rgb_pred_tensor = tf.convert_to_tensor(reconstruction_rgb[None, ...])
+    psnr_val = tf.image.psnr(rgb_gt_tensor, rgb_pred_tensor, max_val=1.0).numpy().item()
+    ssim_val = tf.image.ssim(rgb_gt_tensor, rgb_pred_tensor, max_val=1.0).numpy().item()
+
+    # BPP: gzip quantized latent (same method as compression_test.py)
+    latent_np = latent.numpy().astype(np.float16)
+    l_min, l_max = latent_np.min(), latent_np.max()
+    latent_uint8 = (255 * (latent_np - l_min) / (l_max - l_min + 1e-5)).astype(np.uint8)
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode='wb') as gz_f:
+        gz_f.write(latent_uint8.tobytes())
+    gzip_size = buf.tell()
+    total_pixels = resized_w * resized_h
+    bpp_val = round((gzip_size * 8) / total_pixels, 4)
+
+    print(f"Compresión completada en {elapsed:.2f}s — PSNR: {psnr_val:.2f}, SSIM: {ssim_val:.4f}, BPP: {bpp_val}")
+
+    # --- Latent heatmap (mean activation across channels, native res) ---
+    latent_abs = np.abs(latent_np[0])  # (68, 120, 256)
+    spatial_map = latent_abs.mean(axis=-1)  # (68, 120)
+    s_min, s_max = spatial_map.min(), spatial_map.max()
+    norm = (spatial_map - s_min) / (s_max - s_min + 1e-8)
+    rgb = np.zeros((*norm.shape, 3), dtype=np.uint8)
+    rgb[..., 1] = (norm * 200).astype(np.uint8)
+    rgb[..., 2] = (norm * 255).astype(np.uint8)
+    heatmap_img = Image.fromarray(rgb, 'RGB')
+    heatmap_buf = io.BytesIO()
+    heatmap_img.save(heatmap_buf, format='PNG')
+    latent_map_b64 = base64.b64encode(heatmap_buf.getvalue()).decode('utf-8')
+
+    uncompressed_size = total_pixels * 3
+    compression_ratio = round(uncompressed_size / gzip_size, 2) if gzip_size > 0 else 0
 
     output = io.BytesIO()
     reconstructed_image.save(output, format="PNG")
-    output.seek(0)
+    img_base64 = base64.b64encode(output.getvalue()).decode('utf-8')
 
-    return send_file(
-        output,
-        mimetype="image/png",
-        as_attachment=False,
-        download_name="compressed.png"
-    )
+    return jsonify({
+        "image": img_base64,
+        "metrics": {
+            "psnr": psnr_val,
+            "ssim": ssim_val,
+            "bpp": bpp_val,
+            "latency_ms": round(elapsed * 1000, 2),
+            "compression_ratio": compression_ratio,
+            "compressed_size": gzip_size,
+        },
+        "latent_map": latent_map_b64,
+        "latent_shape": [latent_np.shape[1], latent_np.shape[2], latent_np.shape[3]],
+    })
 
 
 app.run(port=8000)

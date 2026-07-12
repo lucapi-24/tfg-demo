@@ -7,19 +7,17 @@ import HyperpriorMap from './components/HyperpriorMap'
 
 const architectureDescriptions = {
   vanilla: 'Standard bottleneck architecture for lossy image compression',
-  vae: 'Probabilistic latent space with variational inference',
   hyperprior: 'Side-information entropy coding for rate-distortion optimization',
 };
 
 const architectureLabels = {
   vanilla: 'Vanilla Autoencoder',
-  vae: 'Variational Autoencoder',
   hyperprior: 'AE Hyperprior',
 };
 
 const architectureMap = {
   'ai_v2': 'vanilla',
-  'ai_v3': 'vae',
+  'ai_v3': 'vanilla',
   'ai_v5': 'vanilla',
   'ai_hyperprior': 'hyperprior',
 };
@@ -34,6 +32,11 @@ function App() {
   const [reconstructedImageUrl, setReconstructedImageUrl] = useState(null);
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState(null);
+  const [metrics, setMetrics] = useState(null);
+  const [latentData, setLatentData] = useState(null);
+  const [latentMapUrl, setLatentMapUrl] = useState(null);
+  const [zhLatentMapUrl, setZhLatentMapUrl] = useState(null);
+  const [zhLatentShape, setZhLatentShape] = useState(null);
 
   useEffect(() => {
     const fetchModels = async () => {
@@ -111,6 +114,11 @@ function App() {
 
     setCompressing(true);
     setError(null);
+    setMetrics(null);
+    setLatentData(null);
+    setLatentMapUrl(null);
+    setZhLatentMapUrl(null);
+    setZhLatentShape(null);
 
     try {
       const formData = new FormData();
@@ -127,13 +135,34 @@ function App() {
         throw new Error(text || 'Compression failed');
       }
 
-      const blob = await response.blob();
-      if (!blob.type.startsWith('image/')) {
-        const text = await blob.text();
-        throw new Error(text || 'Invalid response from backend');
+      const data = await response.json();
+
+      if (!data.image) {
+        throw new Error('No image in response');
       }
 
+      const binaryStr = atob(data.image);
+      const bytes = Uint8Array.from(binaryStr, c => c.charCodeAt(0));
+      const blob = new Blob([bytes], { type: 'image/png' });
       setReconstructedImageUrl(URL.createObjectURL(blob));
+
+      if (data.metrics) {
+        setMetrics(data.metrics);
+      }
+      if (data.latent_map) {
+        const binaryStr = atob(data.latent_map);
+        const bytes = Uint8Array.from(binaryStr, c => c.charCodeAt(0));
+        const blob = new Blob([bytes], { type: 'image/png' });
+        setLatentMapUrl(URL.createObjectURL(blob));
+        setLatentData({ shape: data.latent_shape });
+      }
+      if (data.zh_latent_map) {
+        const binaryStr = atob(data.zh_latent_map);
+        const bytes = Uint8Array.from(binaryStr, c => c.charCodeAt(0));
+        const blob = new Blob([bytes], { type: 'image/png' });
+        setZhLatentMapUrl(URL.createObjectURL(blob));
+        setZhLatentShape(data.zh_latent_shape);
+      }
     } catch (err) {
       console.error('Compression error:', err);
       setError(err.message || 'Error during compression');
@@ -173,7 +202,7 @@ function App() {
             </div>
           </div>
 
-          <KPICards />
+          <KPICards metrics={metrics} />
 
           <div className="bg-navy-800 border border-navy-600 rounded-xl p-4">
             <div className="flex items-center justify-between mb-4">
@@ -227,43 +256,8 @@ function App() {
               />
             </div>
             <div className="space-y-4">
-              <LatentSpaceViewer />
-              {selectedModel?.architecture === 'hyperprior' && <HyperpriorMap />}
-            </div>
-          </div>
-
-          <div className="bg-navy-800 border border-navy-600 rounded-xl p-4">
-            <h3 className="text-sm font-medium text-text-primary mb-3">Rate-Distortion Curve</h3>
-            <div className="relative h-40 bg-navy-900 rounded-lg border border-navy-600 overflow-hidden">
-              <svg className="w-full h-full" viewBox="0 0 300 120" preserveAspectRatio="none">
-                <path
-                  d="M0 100 Q50 90 100 70 Q150 45 200 30 Q250 18 300 10"
-                  fill="none"
-                  stroke="#06b6d4"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 2"
-                />
-                <path
-                  d="M0 100 Q50 85 100 60 Q150 35 200 20 Q250 10 300 5"
-                  fill="none"
-                  stroke="#06b6d4"
-                  strokeWidth="2"
-                />
-                <circle cx="180" cy="26" r="3" fill="#06b6d4" className="animate-pulse" />
-              </svg>
-              <div className="absolute bottom-1.5 left-0 right-0 flex justify-between px-3 text-[9px] text-text-muted">
-                <span>0.0</span>
-                <span>0.5</span>
-                <span>1.0</span>
-                <span>1.5</span>
-                <span>2.0</span>
-                <span>2.5</span>
-                <span>BPP</span>
-              </div>
-            </div>
-            <div className="flex items-center justify-center gap-4 mt-2 text-[10px] text-text-muted">
-              <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-cyan-400 inline-block" /> Current</span>
-              <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-cyan-400/50 inline-block border-dashed" style={{ borderTop: '1px dashed rgba(6,182,212,0.5)', height: 0 }} /> Baseline</span>
+              <LatentSpaceViewer latent={latentData} mapUrl={latentMapUrl} />
+              {selectedModel?.architecture === 'hyperprior' && <HyperpriorMap mapUrl={zhLatentMapUrl} shape={zhLatentShape} />}
             </div>
           </div>
         </div>
